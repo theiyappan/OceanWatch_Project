@@ -9,6 +9,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useToast } from "@/hooks/use-toast";
 import { useNavigate } from "react-router-dom";
 import authCache from "@/services/authCache";
+import { validatePassword } from "@/utils/passwordUtils";
 
 // Indian states and their major cities
 const STATES_AND_CITIES = {
@@ -143,17 +144,6 @@ const Auth = () => {
     }
   };
 
-  const validatePassword = (password: string) => {
-    const hasUpperCase = /[A-Z]/.test(password);
-    const hasLowerCase = /[a-z]/.test(password);
-    const hasNumbers = /\d/.test(password);
-    const hasSpecialChar = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?]/.test(password);
-    const isLongEnough = password.length >= 8;
-
-    return hasUpperCase && hasLowerCase && hasNumbers && hasSpecialChar && isLongEnough;
-  };
-
-
   const createUserProfile = async (user: any) => {
     await supabase.from('profiles').upsert({
       user_id: user.id,
@@ -218,19 +208,8 @@ const Auth = () => {
       
       // Handle signup result
       if (data.user) {
-        // Always store the password for retrieval and create profile
+        // Create the profile
         await createUserProfile(data.user);
-        
-        // Store the actual password for retrieval
-        try {
-          await (supabase as any).from('user_passwords').insert({
-            email: formData.email,
-            password: formData.password, // Store the actual password user entered
-            user_id: data.user.id
-          });
-        } catch (pwdError) {
-          // Password storage failed - non-critical
-        }
         
         if (data.user.email_confirmed_at) {
           // User is auto-confirmed, cache user details and proceed
@@ -274,36 +253,18 @@ const Auth = () => {
     }
     setLoading(true);
     try {
-      // Skip user existence check - just generate the reset link
-      // The reset page will handle showing appropriate message if user doesn't exist
-      
-      // Create a direct link to show password
-      const resetLink = `${window.location.origin}/reset-password?email=${encodeURIComponent(formData.email)}`;
-      
-      // Try to send via Supabase email (if configured)
-      try {
-        const { error } = await supabase.auth.resetPasswordForEmail(formData.email, {
-          redirectTo: resetLink
-        });
-        
-        if (!error) {
-          toast({ 
-            title: "Password reset email sent!", 
-            description: "Check your email for a link to view your password.",
-            duration: 8000
-          });
-        } else {
-          throw error;
-        }
-      } catch (emailError) {
-        // Email sending failed, show the link directly
-        toast({ 
-          title: "Password reset link created!", 
-          description: `Direct link: ${resetLink}`,
-          duration: 15000
-        });
-      }
-      
+      const { error } = await supabase.auth.resetPasswordForEmail(formData.email, {
+        redirectTo: `${window.location.origin}/reset-password`
+      });
+      if (error) throw error;
+
+      // Same message whether or not the account exists
+      toast({
+        title: "Check your email",
+        description: "If an account exists for that address, we've sent a link to set a new password.",
+        duration: 8000
+      });
+
       setForgotMode(false);
     } catch (error: any) {
       toast({ title: "Failed to process request", description: error.message, variant: "destructive" });
@@ -525,10 +486,10 @@ const Auth = () => {
                 <Input id="email" type="email" value={formData.email} onChange={(e) => handleInputChange("email", e.target.value)} required placeholder="your@email.com" />
               </div>
               <Button className="w-full" onClick={handleForgotPassword} disabled={loading}>
-                {loading ? 'Sending...' : 'Get My Password'}
+                {loading ? 'Sending...' : 'Send Reset Link'}
               </Button>
               <div className="text-xs text-muted-foreground text-center mt-2">
-                We'll send you an email with a link to view your actual password.
+                We'll email you a link to set a new password.
               </div>
               <div className="text-center">
                 <Button variant="link" type="button" className="text-sm" onClick={() => { setForgotMode(false); setOtpSent(false); }}>
