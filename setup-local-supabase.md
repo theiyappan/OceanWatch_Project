@@ -98,7 +98,6 @@ Your local database includes:
 ### Tables:
 - `profiles` - User profile information with custom UIDs
 - `posts` - Ocean hazard reports and posts
-- `user_passwords` - Password recovery system
 
 ### Storage Buckets:
 - `post-images` - For storing post images
@@ -108,7 +107,7 @@ Your local database includes:
 - Row Level Security (RLS) enabled
 - Automatic profile creation on user signup
 - Custom UID generation (U1, U2, U3, etc.)
-- Password recovery system
+- Password reset by email link
 - Image and video storage
 
 ## Useful Commands

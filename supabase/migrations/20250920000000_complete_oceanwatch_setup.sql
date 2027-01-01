@@ -12,9 +12,6 @@ DROP POLICY IF EXISTS "Anyone can view posts" ON public.posts;
 DROP POLICY IF EXISTS "Users can insert own posts" ON public.posts;
 DROP POLICY IF EXISTS "Users can update own posts" ON public.posts;
 DROP POLICY IF EXISTS "Users can delete own posts" ON public.posts;
-DROP POLICY IF EXISTS "Allow password retrieval" ON public.user_passwords;
-DROP POLICY IF EXISTS "Allow password insertion" ON public.user_passwords;
-DROP POLICY IF EXISTS "Allow password update" ON public.user_passwords;
 DROP POLICY IF EXISTS "Allow all operations on images" ON storage.objects;
 DROP POLICY IF EXISTS "Allow all operations on videos" ON storage.objects;
 DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
@@ -29,6 +26,8 @@ DROP FUNCTION IF EXISTS public.get_user_profile_with_posts(UUID);
 DROP FUNCTION IF EXISTS public.get_posts_with_authors();
 
 -- 2. DROP AND RECREATE TABLES
+DROP FUNCTION IF EXISTS public.get_user_password(TEXT);
+DROP FUNCTION IF EXISTS public.store_user_password(UUID, TEXT, TEXT);
 DROP TABLE IF EXISTS public.user_passwords CASCADE;
 DROP TABLE IF EXISTS public.posts CASCADE;
 DROP TABLE IF EXISTS public.profiles CASCADE;
@@ -46,16 +45,6 @@ CREATE TABLE IF NOT EXISTS public.profiles (
   last_seen TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()),
   created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL,
   updated_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL
-);
-
--- Create user_passwords table for password recovery
-CREATE TABLE public.user_passwords (
-    id BIGSERIAL PRIMARY KEY,
-    user_id UUID REFERENCES auth.users(id) ON DELETE CASCADE NOT NULL,
-    email TEXT NOT NULL,
-    password TEXT NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-    UNIQUE(user_id, email)
 );
 
 -- Create posts table
@@ -87,7 +76,6 @@ ON CONFLICT (id) DO NOTHING;
 -- 4. ENABLE RLS ON TABLES
 ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.posts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.user_passwords ENABLE ROW LEVEL SECURITY;
 
 -- 5. CREATE RLS POLICIES
 
@@ -113,16 +101,6 @@ CREATE POLICY "Users can update own posts" ON public.posts
 
 CREATE POLICY "Users can delete own posts" ON public.posts
     FOR DELETE USING (auth.uid() = user_id);
-
--- User passwords policies (for password recovery)
-CREATE POLICY "Users can view own passwords" ON public.user_passwords
-    FOR SELECT USING (auth.uid() = user_id);
-
-CREATE POLICY "Users can insert own passwords" ON public.user_passwords
-    FOR INSERT WITH CHECK (auth.uid() = user_id);
-
-CREATE POLICY "Users can update own passwords" ON public.user_passwords
-    FOR UPDATE USING (auth.uid() = user_id);
 
 -- 6. CREATE STORAGE POLICIES
 CREATE POLICY "Anyone can upload images" ON storage.objects
@@ -152,7 +130,6 @@ CREATE POLICY "Users can delete own videos" ON storage.objects
 -- 7. GRANT PERMISSIONS
 GRANT ALL ON public.profiles TO authenticated, anon;
 GRANT ALL ON public.posts TO authenticated, anon;
-GRANT ALL ON public.user_passwords TO authenticated, anon;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO authenticated, anon;
 
 -- 8. CREATE FUNCTION FOR CUSTOM UID GENERATION
@@ -260,8 +237,6 @@ CREATE INDEX IF NOT EXISTS idx_posts_user_id ON public.posts(user_id);
 CREATE INDEX IF NOT EXISTS idx_posts_category ON public.posts(category);
 CREATE INDEX IF NOT EXISTS idx_posts_location ON public.posts(latitude, longitude);
 CREATE INDEX IF NOT EXISTS idx_posts_created_at ON public.posts(created_at DESC);
-CREATE INDEX IF NOT EXISTS idx_user_passwords_email ON public.user_passwords(email);
-CREATE INDEX IF NOT EXISTS idx_user_passwords_user_id ON public.user_passwords(user_id);
 
 -- 14. CREATE FUNCTION TO GET USER PROFILE WITH POSTS
 CREATE OR REPLACE FUNCTION public.get_user_profile_with_posts(user_uuid UUID)
@@ -329,58 +304,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
--- 16. CREATE FUNCTION FOR PASSWORD RECOVERY
-CREATE OR REPLACE FUNCTION public.get_user_password(user_email TEXT)
-RETURNS TABLE (
-    email TEXT,
-    password TEXT,
-    user_exists BOOLEAN
-) AS $$
-BEGIN
-    RETURN QUERY
-    SELECT 
-        up.email,
-        up.password,
-        true as user_exists
-    FROM public.user_passwords up
-    WHERE up.email = user_email
-    ORDER BY up.created_at DESC
-    LIMIT 1;
-    
-    -- If no password found, check if user exists
-    IF NOT FOUND THEN
-        RETURN QUERY
-        SELECT 
-            user_email,
-            'User not found or password not stored'::TEXT,
-            EXISTS(SELECT 1 FROM auth.users WHERE email = user_email) as user_exists;
-    END IF;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- 17. CREATE FUNCTION TO STORE USER PASSWORD
-CREATE OR REPLACE FUNCTION public.store_user_password(
-    p_user_id UUID,
-    p_email TEXT,
-    p_password TEXT
-)
-RETURNS BOOLEAN AS $$
-BEGIN
-    INSERT INTO public.user_passwords (user_id, email, password, created_at)
-    VALUES (p_user_id, p_email, p_password, NOW())
-    ON CONFLICT (user_id, email) 
-    DO UPDATE SET 
-        password = EXCLUDED.password,
-        created_at = NOW();
-    
-    RETURN TRUE;
-EXCEPTION
-    WHEN OTHERS THEN
-        RETURN FALSE;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- 18. CREATE VIEW FOR EASY POST ACCESS
+-- 16. CREATE VIEW FOR EASY POST ACCESS
 CREATE OR REPLACE VIEW public.posts_with_authors AS
 SELECT 
     posts.id,
